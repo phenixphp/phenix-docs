@@ -94,6 +94,7 @@ export default defineConfig({
             { text: 'Server', link: '/guide/server' },
             { text: 'Architecture', link: '/guide/architecture' },
             { text: 'Providers', link: '/guide/providers' },
+            { text: 'Packages', link: '/guide/packages' },
             { text: 'Routing', link: '/guide/routing' },
             { text: 'Server-sent events', link: '/guide/server_sent_events' },
             { text: 'Controllers', link: '/guide/controllers' },

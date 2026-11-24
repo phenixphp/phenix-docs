@@ -7,6 +7,7 @@
 - [Shared objects](#shared-objects)
 - [Service alias](#service-alias)
 - [Resolve from container](#resolve-from-container)
+- [Package providers](#package-providers)
 
 Service providers play a crucial role in managing and organizing application services within the IoC (Inversion of Control) container. Service providers act as bridges between the application and the container, helping to register and bind various services, dependencies, and configurations. When a service provider is registered in Phenix, it instructs the container on how to resolve and provide instances of classes or services, making it easier to manage and inject dependencies throughout the application. When Phenix bootstraps the application, it will loop through all the registered service providers and add them to the container.
 
@@ -161,4 +162,7 @@ var_dump($alias instanceof Service); // true
 
 More documentation on The PHP League [container](https://container.thephpleague.com/).
 
+## Package providers
+
+Providers shipped by Composer packages may be discovered automatically instead of being added to `config/app.php`. They can also register configuration, routes, migrations, views, translations, commands, and publishable resources. See [Package development](./packages.md) for the package metadata and complete provider API.
 
