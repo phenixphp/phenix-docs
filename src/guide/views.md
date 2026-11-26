@@ -14,6 +14,7 @@
   - [Sections](#sections)
 - [Custom Directives](#custom-directives)
 - [Including Sub-Views](#including-sub-views)
+- [Template Directives](#template-directives)
 - [Naming Conventions](#naming-conventions)
 - [View Caching](#view-caching)
   - [Compiling Views](#compiling-views)
@@ -31,7 +32,30 @@ PhenixPHP is a framework designed primarily for creating RESTful APIs, however, 
 
 > **Important Note**: PhenixPHP's view system is **not designed** for web applications with intensive view usage or for creating traditional multi-page applications. For those cases, consider using frontend-specialized frameworks.
 
-PhenixPHP's template engine compiles views into pure PHP files, providing excellent performance with a clear and familiar syntax.
+PhenixPHP compiles views into PHP and supports `.php` view files and namespaced package views. Dynamic components are not supported.
+
+> **Migration:** The former `TemplateCompiler`, `TemplateFactory`, `View`, `Layout`, and `EscapedValue` classes have been removed. Use the view facade to compile and render views or register directives, and the `e()` helper to escape strings. The `TemplateEngine` constructor now accepts only an optional `TemplateCache`; its former compiler and factory arguments and `TemplateCache::isCached()` and `put()` methods have been removed.
+
+View rendering is serialized within each PHP process to protect PHP's shared output buffers when fibers suspend. Keep templates focused on presentation and resolve asynchronous data before rendering. A template must not wait for another fiber to render a view: the child cannot render until the parent releases the lock, and cancellation cannot interrupt that wait. Other fibers must not write directly to PHP's global output buffers while a view is suspended.
+
+Compiled views are read through the asynchronous filesystem and evaluated in memory. As a result, PHP's OPcache does not cache their evaluated code, `__FILE__` and `__DIR__` refer to the evaluation context rather than the template, and errors may identify evaluated code instead of the original view. Template code itself still runs in the application process; avoid blocking operations in templates. Custom filesystem drivers must be non-blocking to preserve this behavior.
+
+Custom implementations of `Phenix\Filesystem\Contracts\File` must provide non-blocking `realPath()` and `getStatus()` operations, both accepting an optional cancellation. `getStatus()` must return fresh metadata. The default service obtains file metadata in a worker so that it does not use cached results.
+
+### Cancelling a View
+
+Pass an optional cancellation when creating or rendering a view. Without one, there is no default time limit:
+
+```php
+use Amp\TimeoutCancellation;
+use Phenix\Facades\View;
+
+$cancellation = new TimeoutCancellation(2.0);
+$view = View::view('welcome', ['title' => 'Hello'], $cancellation);
+$html = $view->render();
+```
+
+You may instead pass a cancellation to `render()` or as the second argument to `View::compile()`. Cancellation is cooperative and is passed to filesystem operations that support it, such as path resolution and metadata retrieval. It does not interrupt waiting for the render lock, template PHP, compilation, or filesystem operations that do not support cancellation. Once an atomic cache move begins, the engine waits for its result before releasing the temporary file.
 
 ## Basic Rendering
 
@@ -357,6 +381,8 @@ Usage in views:
 
 For language files, pluralization, fallback locale, and runtime locale switching, see the [Translation guide](/guide/translation).
 
+Custom directives receive the expression as source code and return PHP source. Register them before rendering or running `view:cache`, and clear compiled views when their implementation changes. Custom directive names take precedence over built-in directives.
+
 ## Including Sub-Views
 
 The `@include` directive allows you to include other views within a view:
@@ -381,6 +407,390 @@ Sub-views have access to all variables from the parent view, in addition to the 
     <p>Total users: {{ $stats['users'] }}</p>
     <p>Total sales: {{ $stats['sales'] }}</p>
 </div>
+```
+
+## Template Directives
+
+Template directives provide shortcuts for control flow, layouts, reusable views, and HTML attributes. Directives that depend on authentication, authorization, CSRF, or validation are not integrated with Phenix services; register application-specific directives when needed.
+
+### `@if`, `@elseif`, `@else`, and `@endif`
+
+Render a block when its condition is true. Optional `@elseif` and `@else` blocks handle other cases.
+
+```php
+@if ($user->isAdmin())
+    <p>Administrator</p>
+@elseif ($user->isModerator())
+    <p>Moderator</p>
+@else
+    <p>Member</p>
+@endif
+```
+
+### `@unless` and `@endunless`
+
+Render a block when its condition is false.
+
+```php
+@unless ($user->isActive())
+    <p>Account inactive.</p>
+@endunless
+```
+
+### `@isset` and `@endisset`
+
+Render a block when the expression is set and is not `null`.
+
+```php
+@isset ($profile)
+    <p>{{ $profile->name }}</p>
+@endisset
+```
+
+### `@empty` and `@endempty`
+
+Render a block when the expression is empty according to PHP's `empty()` rules. The argument-free form of `@empty` has a different purpose inside [`@forelse`](#forelse-empty-and-endforelse).
+
+```php
+@empty ($users)
+    <p>No users found.</p>
+@endempty
+```
+
+### `@switch`, `@case`, `@default`, and `@endswitch`
+
+Choose a block based on a value. Use `@break` to prevent execution from falling through to the next case.
+
+```php
+@switch ($status)
+    @case ('draft')
+        <span>Draft</span>
+        @break
+    @case ('published')
+        <span>Published</span>
+        @break
+    @default
+        <span>Unknown</span>
+@endswitch
+```
+
+### `@for` and `@endfor`
+
+Repeat a block using a PHP `for` expression.
+
+```php
+@for ($i = 0; $i < 3; $i++)
+    <span>{{ $i }}</span>
+@endfor
+```
+
+### `@foreach` and `@endforeach`
+
+Iterate over an array or another iterable value.
+
+```php
+@foreach ($users as $user)
+    <p>{{ $user->name }}</p>
+@endforeach
+```
+
+### `@forelse`, `@empty`, and `@endforelse`
+
+Render the `@empty` block when an iterable contains no items.
+
+```php
+@forelse ($users as $user)
+    <p>{{ $user->name }}</p>
+@empty
+    <p>No users found.</p>
+@endforelse
+```
+
+### `@while` and `@endwhile`
+
+Repeat a block while its condition is true. Ensure the condition can eventually become false.
+
+```php
+@while ($count > 0)
+    <span>{{ $count }}</span>
+    @php($count--)
+@endwhile
+```
+
+### `@break`
+
+Exit the current loop or switch. An optional condition makes the exit conditional.
+
+```php
+@foreach ($items as $item)
+    @break ($item->isLast())
+    <p>{{ $item->name }}</p>
+@endforeach
+```
+
+### `@continue`
+
+Skip to the next loop iteration. An optional condition controls when the skip occurs.
+
+```php
+@foreach ($users as $user)
+    @continue (! $user->isActive())
+    <p>{{ $user->name }}</p>
+@endforeach
+```
+
+### `@extends`
+
+Select a layout and optionally provide additional data. Define sections in the child view and render them in the layout with `@yield`.
+
+```php
+@extends('layouts.app', ['pageClass' => 'dashboard'])
+```
+
+See [Layout Inheritance](#layout-inheritance) for a complete example.
+
+### `@section` and `@endsection`
+
+Define content for a layout. A section can be a block or an inline value. Inline values are HTML-escaped by Phenix.
+
+```php
+@section('title', $title)
+
+@section('content')
+    <h1>Dashboard</h1>
+@endsection
+```
+
+### `@yield`
+
+Render a section in a layout. An optional second argument supplies a default when the section is absent.
+
+```php
+<title>@yield('title', 'My application')</title>
+```
+
+### `@show`
+
+Close a section and immediately render its content in a layout.
+
+```php
+@section('sidebar')
+    <a href="/">Home</a>
+@show
+```
+
+### `@stop`
+
+Close a section without rendering it immediately, like `@endsection`.
+
+```php
+@section('title')
+    Dashboard
+@stop
+```
+
+### `@overwrite`
+
+Close a section and replace any content already registered under the same name.
+
+```php
+@section('sidebar')
+    <a href="/settings">Settings</a>
+@overwrite
+```
+
+### `@hasSection`
+
+Render a block when the named section has non-empty content; close it with `@endif`.
+
+```php
+@hasSection('sidebar')
+    <aside>@yield('sidebar')</aside>
+@endif
+```
+
+### `@parent`
+
+Insert the parent layout's section content into a child section.
+
+```php
+@section('sidebar')
+    @parent
+    <a href="/settings">Settings</a>
+@endsection
+```
+
+### `@include`
+
+Render another view, optionally providing additional data. Included views can also access the current view's variables.
+
+```php
+@include('partials.alert', ['message' => $message])
+```
+
+### `@includeIf`
+
+Render a view only when it exists.
+
+```php
+@includeIf('partials.notice')
+```
+
+### `@includeWhen`
+
+Render a view only when a condition is true. The referenced view must exist when the condition is true.
+
+```php
+@includeWhen($showNotice, 'partials.notice', ['message' => $message])
+```
+
+### `@includeFirst`
+
+Render the first existing view in the list. If none exists, no content is rendered.
+
+```php
+@includeFirst(['custom.notice', 'partials.notice'], ['message' => $message])
+```
+
+### `@each`
+
+Render a partial for each item in an array, assigning each item to the named variable. The partial also receives `key` and the current view's variables. An optional fourth argument names a view to render when the array is empty.
+
+```php
+@each('partials.user', $users, 'user', 'partials.no-users')
+```
+
+### `@push` and `@endpush`
+
+Add content to a named stack, typically from a child view. Render the stack with `@stack`.
+
+```php
+@push('scripts')
+    <script src="/app.js"></script>
+@endpush
+```
+
+### `@prepend` and `@endprepend`
+
+Add content before previously pushed content in a named stack.
+
+```php
+@prepend('scripts')
+    <script src="/vendor.js"></script>
+@endprepend
+```
+
+### `@pushOnce` and `@endPushOnce`
+
+Push content once for a named stack during a render.
+
+```php
+@pushOnce('scripts')
+    <script src="/widget.js"></script>
+@endPushOnce
+```
+
+### `@stack`
+
+Render content collected in a named stack.
+
+```php
+@stack('scripts')
+```
+
+### `@checked`
+
+Output the `checked` attribute when the expression is true.
+
+```php
+<input type="checkbox" name="active" @checked($active)>
+```
+
+### `@selected`
+
+Output the `selected` attribute when the expression is true.
+
+```php
+<option value="en" @selected($locale === 'en')>English</option>
+```
+
+### `@disabled`
+
+Output the `disabled` attribute when the expression is true.
+
+```php
+<button @disabled($locked)>Save</button>
+```
+
+### `@readonly`
+
+Output the `readonly` attribute when the expression is true.
+
+```php
+<input name="email" value="{{ $email }}" @readonly($locked)>
+```
+
+### `@required`
+
+Output the `required` attribute when the expression is true.
+
+```php
+<input name="email" @required($emailRequired)>
+```
+
+### `@class`
+
+Build a `class` attribute from an array. Numeric entries are always included; string keys are included when their values are truthy. Use trusted class names, since they are emitted as HTML attribute content.
+
+```php
+<div @class(['notice', 'notice-error' => $hasError])>...</div>
+```
+
+### `@json`
+
+Encode a value as JSON. By default, HTML-sensitive characters are encoded using PHP's JSON hex options. Use this directive for JavaScript data, not as a replacement for escaping arbitrary HTML attributes.
+
+```php
+<script>
+    const settings = @json($settings);
+</script>
+```
+
+### `@php` and `@endphp`
+
+Run PHP code in a view. Prefer preparing data before rendering; this directive is useful for small presentation-only operations.
+
+```php
+@php
+    $label = strtoupper($status);
+@endphp
+
+<span>{{ $label }}</span>
+```
+
+### `@set`
+
+Assign a value to a template variable. Prefer passing data to the view when possible.
+
+```php
+@set($label = 'Active')
+<span>{{ $label }}</span>
+```
+
+### `@unset`
+
+Unset a template variable.
+
+```php
+@unset($label)
+```
+
+### `@method`
+
+Generate a hidden `_method` form field for the supplied HTTP method. Whether the server handles method overrides depends on the application's request handling.
+
+```php
+@method('PUT')
 ```
 
 ## Naming Conventions
@@ -410,6 +820,8 @@ View::view('../../etc/passwd'); // Will be normalized and fail safely
 ## View Caching
 
 PhenixPHP compiles views into pure PHP files and stores them in cache to improve performance. Compiled views are saved in `storage/framework/views/` by default.
+
+Compiled views are reused until their source file changes. The cache contains PHP templates, not rendered HTML. Ensure the compiled directory is writable by the application and deployment command.
 
 ### Compiling Views
 
