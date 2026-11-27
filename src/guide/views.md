@@ -32,31 +32,6 @@ PhenixPHP is a framework designed primarily for creating RESTful APIs, however, 
 
 > **Important Note**: PhenixPHP's view system is **not designed** for web applications with intensive view usage or for creating traditional multi-page applications. For those cases, consider using frontend-specialized frameworks.
 
-PhenixPHP compiles views into PHP and supports `.php` view files and namespaced package views. Dynamic components are not supported.
-
-> **Migration:** The former `TemplateCompiler`, `TemplateFactory`, `View`, `Layout`, and `EscapedValue` classes have been removed. Use the view facade to compile and render views or register directives, and the `e()` helper to escape strings. The `TemplateEngine` constructor now accepts only an optional `TemplateCache`; its former compiler and factory arguments and `TemplateCache::isCached()` and `put()` methods have been removed.
-
-View rendering is serialized within each PHP process to protect PHP's shared output buffers when fibers suspend. Keep templates focused on presentation and resolve asynchronous data before rendering. A template must not wait for another fiber to render a view: the child cannot render until the parent releases the lock, and cancellation cannot interrupt that wait. Other fibers must not write directly to PHP's global output buffers while a view is suspended.
-
-Compiled views are read through the asynchronous filesystem and evaluated in memory. As a result, PHP's OPcache does not cache their evaluated code, `__FILE__` and `__DIR__` refer to the evaluation context rather than the template, and errors may identify evaluated code instead of the original view. Template code itself still runs in the application process; avoid blocking operations in templates. Custom filesystem drivers must be non-blocking to preserve this behavior.
-
-Custom implementations of `Phenix\Filesystem\Contracts\File` must provide non-blocking `realPath()` and `getStatus()` operations, both accepting an optional cancellation. `getStatus()` must return fresh metadata. The default service obtains file metadata in a worker so that it does not use cached results.
-
-### Cancelling a View
-
-Pass an optional cancellation when creating or rendering a view. Without one, there is no default time limit:
-
-```php
-use Amp\TimeoutCancellation;
-use Phenix\Facades\View;
-
-$cancellation = new TimeoutCancellation(2.0);
-$view = View::view('welcome', ['title' => 'Hello'], $cancellation);
-$html = $view->render();
-```
-
-You may instead pass a cancellation to `render()` or as the second argument to `View::compile()`. Cancellation is cooperative and is passed to filesystem operations that support it, such as path resolution and metadata retrieval. It does not interrupt waiting for the render lock, template PHP, compilation, or filesystem operations that do not support cancellation. Once an atomic cache move begins, the engine waits for its result before releasing the temporary file.
-
 ## Basic Rendering
 
 ### Returning Views from Controllers
@@ -380,8 +355,6 @@ Usage in views:
 ```
 
 For language files, pluralization, fallback locale, and runtime locale switching, see the [Translation guide](/guide/translation).
-
-Custom directives receive the expression as source code and return PHP source. Register them before rendering or running `view:cache`, and clear compiled views when their implementation changes. Custom directive names take precedence over built-in directives.
 
 ## Including Sub-Views
 
@@ -820,8 +793,6 @@ View::view('../../etc/passwd'); // Will be normalized and fail safely
 ## View Caching
 
 PhenixPHP compiles views into pure PHP files and stores them in cache to improve performance. Compiled views are saved in `storage/framework/views/` by default.
-
-Compiled views are reused until their source file changes. The cache contains PHP templates, not rendered HTML. Ensure the compiled directory is writable by the application and deployment command.
 
 ### Compiling Views
 
