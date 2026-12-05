@@ -306,7 +306,7 @@ mkdir -p docker
 Create `Dockerfile` in the application root:
 
 ```dockerfile
-ARG PHP_IMAGE=serversideup/php:8.2-cli-alpine
+ARG PHP_IMAGE=serversideup/php:8.5-cli-alpine
 ARG COMPOSER_IMAGE=composer:2
 
 FROM ${PHP_IMAGE} AS php-base
