@@ -8,10 +8,12 @@
 
 ## Requirements
 
-- php:^8.1
-- ext-pcntl
+- PHP 8.2 or later in the PHP 8 series (CLI)
+- `ext-pcntl`
+- `ext-sockets`
+- `ext-sqlite3`
 
-Typically, the PCNTL extension is part of the default PHP installation. You can check if the extension is active with the `php -m` command. If it is not listed, you must activate it.
+For new installations, use a [supported PHP release](https://www.php.net/supported-versions.php), such as PHP 8.5. Run `php -v` to check your CLI version and `php -m` to verify that `pcntl`, `sockets`, and `sqlite3` are enabled. Enable any missing extensions before running Composer.
 
 ## Composer installation
 
